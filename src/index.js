@@ -95,12 +95,6 @@ app.post('/config', async (request, reply) => {
         [robloxId, JSON.stringify(config)]
     )
 
-    await db.query(
-        `INSERT INTO lynx_config_history (roblox_user_id, config, saved_by)
-         VALUES ($1, $2, 'script')`,
-        [robloxId, JSON.stringify(config)]
-    )
-
     return reply.send({ ok: true, version: result.rows[0].version })
 })
 
