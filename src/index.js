@@ -1,22 +1,10 @@
 import Fastify from 'fastify'
 import cors from '@fastify/cors'
-import rateLimit from '@fastify/rate-limit'
 import db from './db.js'
 
 const app = Fastify({ logger: true })
 
 await app.register(cors, { origin: '*' })
-await app.register(rateLimit, {
-    max: 30,
-    timeWindow: '1 minute',
-    errorResponseBuilder: function (request, context) {
-        return {
-            statusCode: 429,
-            error: 'Too Many Requests',
-            message: `I only allow ${context.max} requests per ${context.after} to this API. Try again soon.`
-        }
-    }
-})
 
 const SCRIPT_SECRET = process.env.LYNX_SCRIPT_SECRET
 
