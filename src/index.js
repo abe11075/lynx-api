@@ -41,6 +41,34 @@ app.get('/config', async (request, reply) => {
     return reply.send({ config, version })
 })
 
+app.get('/config/import', async (request, reply) => {
+    const { username } = request.query
+    if (!username || typeof username !== 'string') {
+        return badRequest(reply, 'Invalid username')
+    }
+
+    const userResult = await db.query(
+        'SELECT roblox_user_id FROM lynx_roblox_accounts WHERE roblox_username = $1',
+        [username]
+    )
+
+    if (userResult.rows.length === 0) {
+        return reply.status(404).send({ error: 'Username not found' })
+    }
+
+    const robloxId = userResult.rows[0].roblox_user_id
+
+    const configResult = await db.query(
+        'SELECT config, version FROM lynx_configs WHERE roblox_user_id = $1',
+        [robloxId]
+    )
+
+    const config  = configResult.rows[0]?.config ?? {}
+    const version = configResult.rows[0]?.version ?? 0
+
+    return reply.send({ config, version })
+})
+
 app.post('/config', async (request, reply) => {
     const { uid } = request.query
     if (!validateUid(uid)) return badRequest(reply, 'Invalid uid')
