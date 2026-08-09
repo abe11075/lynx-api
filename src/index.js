@@ -1,9 +1,22 @@
 import Fastify from 'fastify'
 import cors from '@fastify/cors'
+import rateLimit from '@fastify/rate-limit'
 import db from './db.js'
 
 const app = Fastify({ logger: true })
+
 await app.register(cors, { origin: '*' })
+await app.register(rateLimit, {
+    max: 30,
+    timeWindow: '1 minute',
+    errorResponseBuilder: function (request, context) {
+        return {
+            statusCode: 429,
+            error: 'Too Many Requests',
+            message: `I only allow ${context.max} requests per ${context.after} to this API. Try again soon.`
+        }
+    }
+})
 
 const SCRIPT_SECRET = process.env.LYNX_SCRIPT_SECRET
 
@@ -52,50 +65,61 @@ app.post('/config', async (request, reply) => {
     const { config, discord_id, roblox_username } = body
     const robloxId = Number(uid)
 
-    if (discord_id && typeof discord_id === 'string' && discord_id !== '') {
-        await db.query(
-            `INSERT INTO lynx_users (discord_id, discord_username)
-             VALUES ($1, $2)
-             ON CONFLICT (discord_id) DO UPDATE SET discord_username = EXCLUDED.discord_username, updated_at = NOW()`,
-            [discord_id, roblox_username ?? 'unknown']
+    try {
+        const result = await db.query(
+            `INSERT INTO lynx_configs (roblox_user_id, config, version)
+             VALUES ($1, $2, 1)
+             ON CONFLICT (roblox_user_id) DO UPDATE
+             SET config = EXCLUDED.config,
+                 version = lynx_configs.version + 1,
+                 updated_at = NOW()
+             RETURNING version`,
+            [robloxId, JSON.stringify(config)]
         )
-        await db.query(
-            `INSERT INTO lynx_roblox_accounts (roblox_user_id, discord_id, roblox_username)
-             VALUES ($1, $2, $3)
-             ON CONFLICT (roblox_user_id) DO UPDATE SET roblox_username = EXCLUDED.roblox_username`,
-            [robloxId, discord_id, roblox_username ?? 'unknown']
-        )
-    } else {
-        const existing = await db.query(
-            'SELECT roblox_user_id FROM lynx_roblox_accounts WHERE roblox_user_id = $1',
-            [robloxId]
-        )
-        if (existing.rows.length === 0) {
-            const placeholder = `auto_${robloxId}`
-            await db.query(
-                `INSERT INTO lynx_users (discord_id) VALUES ($1) ON CONFLICT DO NOTHING`,
-                [placeholder]
+        return reply.send({ ok: true, version: result.rows[0].version })
+    } catch (err) {
+        if (err.code === '23503') {
+            if (discord_id && typeof discord_id === 'string' && discord_id !== '') {
+                await db.query(
+                    `INSERT INTO lynx_users (discord_id, discord_username)
+                     VALUES ($1, $2)
+                     ON CONFLICT (discord_id) DO UPDATE SET discord_username = EXCLUDED.discord_username, updated_at = NOW()`,
+                    [discord_id, roblox_username ?? 'unknown']
+                )
+                await db.query(
+                    `INSERT INTO lynx_roblox_accounts (roblox_user_id, discord_id, roblox_username)
+                     VALUES ($1, $2, $3)
+                     ON CONFLICT (roblox_user_id) DO UPDATE SET roblox_username = EXCLUDED.roblox_username`,
+                    [robloxId, discord_id, roblox_username ?? 'unknown']
+                )
+            } else {
+                const placeholder = `auto_${robloxId}`
+                await db.query(
+                    `INSERT INTO lynx_users (discord_id) VALUES ($1) ON CONFLICT DO NOTHING`,
+                    [placeholder]
+                )
+                await db.query(
+                    `INSERT INTO lynx_roblox_accounts (roblox_user_id, discord_id, roblox_username)
+                     VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+                    [robloxId, placeholder, roblox_username ?? 'unknown']
+                )
+            }
+            const result = await db.query(
+                `INSERT INTO lynx_configs (roblox_user_id, config, version)
+                 VALUES ($1, $2, 1)
+                 ON CONFLICT (roblox_user_id) DO UPDATE
+                 SET config = EXCLUDED.config,
+                     version = lynx_configs.version + 1,
+                     updated_at = NOW()
+                 RETURNING version`,
+                [robloxId, JSON.stringify(config)]
             )
-            await db.query(
-                `INSERT INTO lynx_roblox_accounts (roblox_user_id, discord_id, roblox_username)
-                 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-                [robloxId, placeholder, roblox_username ?? 'unknown']
-            )
+            return reply.send({ ok: true, version: result.rows[0].version })
+        } else {
+            request.log.error(err)
+            return reply.status(500).send({ error: 'Internal Server Error' })
         }
     }
-
-    const result = await db.query(
-        `INSERT INTO lynx_configs (roblox_user_id, config, version)
-         VALUES ($1, $2, 1)
-         ON CONFLICT (roblox_user_id) DO UPDATE
-         SET config = EXCLUDED.config,
-             version = lynx_configs.version + 1,
-             updated_at = NOW()
-         RETURNING version`,
-        [robloxId, JSON.stringify(config)]
-    )
-
-    return reply.send({ ok: true, version: result.rows[0].version })
 })
 
 app.delete('/config', async (request, reply) => {
