@@ -6,7 +6,7 @@ const pool = new pg.Pool({
     max: 50,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 2000,
-    statement_timeout: 10000,
+    query_timeout: 10000,
 })
 
 pool.on('error', (err) => {
